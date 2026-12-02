@@ -195,6 +195,21 @@ function patchRegionObject(proto) {
     refreshTemplateIcon(this);
   };
 
+  // As in v13, hovering a template's control icon highlights only the icon (its border), not the whole template.
+  // Core's Region#_refreshState turns off the hatching and shows the Region border while hovered, so the hover
+  // state is hidden from it for templates using the icon. A controlled template is still highlighted as usual.
+  const originalRefreshState = proto._refreshState;
+  proto._refreshState = function() {
+    if ( !this.hover || this.controlled || !usesTemplateIcon(this) ) return originalRefreshState.call(this);
+    this.hover = false;
+    try {
+      originalRefreshState.call(this);
+    } finally {
+      this.hover = true;
+    }
+    if ( !this.isPreview ) this.zIndex = 1;
+  };
+
   const originalApplyRenderFlags = proto._applyRenderFlags;
   proto._applyRenderFlags = function(flags) {
     originalApplyRenderFlags.call(this, flags);
