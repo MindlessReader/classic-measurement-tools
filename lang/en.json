@@ -1,0 +1,20 @@
+{
+    "CMT": {
+        "Group": "Measurement Controls",
+        "Circle": "Circle Template",
+        "Cone": "Cone Template",
+        "Rect": "Rectangle Template",
+        "Ray": "Ray Template",
+        "Clear": "Clear Templates",
+        "TemplateName": "{shape} Template",
+        "Shape": {
+            "Circle": "Circle",
+            "Cone": "Cone",
+            "Rect": "Rectangle",
+            "Ray": "Ray"
+        },
+        "ClearTitle": "Clear Templates",
+        "ClearContent": "Delete all {count} templates on this scene?",
+        "ClearNone": "There are no templates to clear."
+    }
+}
