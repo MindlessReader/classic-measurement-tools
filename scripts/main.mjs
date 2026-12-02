@@ -11,6 +11,9 @@
  * Like v13 Measured Templates, template Regions show a control icon at their origin while this group is active.
  * The icon is the only interactive part of a template, so it can be clicked/dragged with any drawing tool while
  * click-dragging anywhere else draws a new template.
+ *
+ * Drawing and rotating follow v13 too (core, or pf2e's v13 rules on square grids): drag sizing and snapping, Alt to
+ * create a hidden template, and Ctrl/Shift + mouse wheel to rotate a hovered template.
  */
 
 const MODULE_ID = "classic-measurement-tools";
@@ -162,6 +165,9 @@ Hooks.once("setup", () => {
       if ( !game.user.isGM ) data.name += ` [${game.user.name}]`;
     }
     foundry.utils.setProperty(data, `flags.${MODULE_ID}.${FLAG}`, true);
+
+    // As in v13, holding Alt when starting the drag creates the template hidden
+    if ( event.altKey ) data.visibility = CONST.REGION_VISIBILITY.OBSERVER;
     return data;
   };
 
@@ -173,8 +179,111 @@ Hooks.once("setup", () => {
     return originalCanDragLeftStart.call(this, user, event);
   };
 
+  // Size templates while dragging as v13 did. Alt is not passed on: in v13 it only hid the template, while core v14
+  // uses it to force rectangles square.
+  const originalDragLeftMove = proto._onDragLeftMove;
+  proto._onDragLeftMove = function(event) {
+    if ( !isMeasureActive() ) return originalDragLeftMove.call(this, event);
+    const altKey = event.altKey;
+    event.altKey = false;
+    try {
+      originalDragLeftMove.call(this, event);
+    } finally {
+      event.altKey = altKey;
+    }
+    if ( applyV13DragSize(event) ) this._updateDragPreview(event);
+  };
+
+  // Ctrl/Shift + mouse wheel rotates the hovered template, as in v13. Core v14 only rotates a Region's shape through
+  // its shape controls, which template mode hides.
+  const originalMouseWheel = proto._onMouseWheel;
+  proto._onMouseWheel = function(event) {
+    const region = this.hover;
+    if ( this._placementContext || this._mouseWheelContext || !region || !usesTemplateIcon(region) ) {
+      return originalMouseWheel.call(this, event);
+    }
+    if ( this.preview.children.length ) return;
+    return rotateTemplate(region, event);
+  };
+
   patchRegionObject(CONFIG.Region.objectClass.prototype);
 });
+
+/** Use the Pathfinder 2e template rules of v13 (which applied to square grids only)? */
+function usePF2eRules() {
+  return (game.system.id === "pf2e") && canvas.grid.isSquare;
+}
+
+/**
+ * Resize the circle, cone, or ray being drawn the way v13 did, from the drag origin to the pointer.
+ * - pf2e (square grids): the pointer snaps to the template type's snapping points, the size rounds up to whole grid
+ *   spaces (at least one), and cones point in 45 degree steps (MeasuredTemplatePF2e / TemplateLayerPF2e).
+ * - Otherwise (core): the pointer snaps to the grid unless Shift is held, and the size and direction are exact.
+ * Rectangles are left to core, which v13 pf2e did as well.
+ * @param {PIXI.FederatedEvent} event
+ * @returns {boolean}    Was the shape changed?
+ */
+function applyV13DragSize(event) {
+  const {shape, origin} = event.interactionData;
+  if ( !shape || !["circle", "cone", "line"].includes(shape.type) || !origin ) return false;
+  const grid = canvas.grid;
+  const {distance: gridDistance, distancePixels} = canvas.dimensions;
+  const M = CONST.GRID_SNAPPING_MODES;
+  let destination = event.interactionData.destination;
+  let distance;
+  let angle;
+  if ( usePF2eRules() ) {
+    const mode = {cone: M.CENTER | M.VERTEX | M.EDGE_MIDPOINT, line: M.EDGE_MIDPOINT | M.VERTEX}[shape.type]
+      ?? (M.CENTER | M.VERTEX);
+    destination = grid.getSnappedPoint(destination, {mode});
+    const ray = new foundry.canvas.geometry.Ray(origin, destination);
+    distance = Math.ceil(Math.max(ray.distance / distancePixels, gridDistance) / gridDistance) * gridDistance;
+    angle = ray.angle;
+    if ( shape.type === "cone" ) angle = Math.floor((angle + (Math.PI * 0.125)) / (Math.PI / 4)) * (Math.PI / 4);
+  } else {
+    if ( !event.shiftKey ) {
+      destination = grid.getSnappedPoint(destination, {
+        mode: grid.isHexagonal ? M.CENTER | M.VERTEX | M.EDGE_MIDPOINT : M.CENTER | M.VERTEX | M.CORNER | M.SIDE_MIDPOINT,
+        resolution: 1
+      });
+    }
+    const ray = new foundry.canvas.geometry.Ray(origin, destination);
+    distance = ray.distance / distancePixels;
+    angle = ray.angle;
+  }
+  const size = distance * distancePixels;
+  const rotation = Math.normalizeDegrees(Math.toDegrees(angle));
+  if ( shape.type === "circle" ) shape.updateSource({radius: size});
+  else if ( shape.type === "cone" ) shape.updateSource({radius: size, rotation});
+  else shape.updateSource({length: size, rotation});
+  return true;
+}
+
+/**
+ * Rotate a template with the mouse wheel, as v13 did: 5 degrees, or 15 with Shift. With pf2e on square grids the
+ * steps were 15 degrees (5 for templates over 30 feet without Shift), tripled for cones.
+ * @param {Region} region
+ * @param {WheelEvent} event
+ */
+function rotateTemplate(region, event) {
+  const document = region.document;
+  const shape = document.shapes[0];
+  if ( !shape?.schema.has("rotation") || shape.hasRotationalSymmetry ) return;
+  if ( document.locked || !document.canUserModify(game.user, "update") ) return;
+  if ( game.paused && !game.user.isGM ) {
+    ui.notifications.warn("GAME.PausedWarning", {localize: true});
+    return;
+  }
+  let snap = event.shiftKey ? 15 : 5;
+  if ( usePF2eRules() ) {
+    const length = shape.radius ?? shape.length ?? Math.hypot(shape.width, shape.height);
+    const distance = length / canvas.dimensions.distancePixels;
+    snap = (event.shiftKey || (distance <= 30)) ? 15 : 5;
+    if ( shape.type === "cone" ) snap *= 3;
+  }
+  const rotation = Math.normalizeDegrees((shape.rotation + (snap * Math.sign(event.delta))).toNearest(snap));
+  return document.update({shapes: [{...shape.toObject(), rotation}]});
+}
 
 /**
  * Give template Regions the v13 control icon: while the Measurement Controls are active, the icon can be hovered,
