@@ -4,8 +4,6 @@ Brings back the pre-v14 Measurement Controls menu (circle, cone, rectangle, ray)
 
 ## Install
 
-Paste this manifest URL into Foundry's **Install Module** dialog:
-
 ```
 https://github.com/MindlessReader/classic-measurement-tools/releases/latest/download/module.json
 ```
